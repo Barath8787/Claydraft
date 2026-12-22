@@ -1,1 +1,61 @@
 @import "tailwindcss";
+
+/* Editorial warm-olive & ivory theme matching the reference palette */
+@theme {
+  --color-olive: #4e5040;
+  --color-olive-dark: #3d3f32;
+  --color-olive-soft: #6c6e5c;
+  --color-cream: #f8f6f2;
+  --color-linen: #f3efe9;
+  --color-sand: #eae5dd;
+  --color-line: #e4dfd7;
+  --color-ink: #262522;
+  --color-muted: #6e6a63;
+  --color-surface: #ffffff;
+  --color-danger: #8c3f34;
+
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-cream);
+    color: var(--color-ink);
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+
+  /* Subtle accessible focus ring matching the olive palette */
+  :focus-visible {
+    outline: 2px solid var(--color-olive);
+    outline-offset: 2px;
+  }
+}
+
+/* Reusable editorial button and input utility classes */
+@layer components {
+  .btn-olive {
+    @apply inline-flex items-center justify-center gap-2 bg-olive text-cream px-6 py-3 text-[11px] font-medium uppercase tracking-[0.18em] transition-colors duration-200 hover:bg-olive-dark disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 border border-line bg-surface text-ink px-6 py-3 text-[11px] font-medium uppercase tracking-[0.18em] transition-colors duration-200 hover:border-olive hover:text-olive disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .field-input {
+    @apply w-full border border-line bg-surface px-4 py-2.5 text-sm text-ink placeholder:text-muted/70 transition-colors focus:border-olive focus:outline-none;
+  }
+
+  .eyebrow {
+    @apply text-[10px] font-medium uppercase tracking-[0.22em] text-muted;
+  }
+
+  .section-title {
+    @apply text-[11px] font-semibold uppercase tracking-[0.2em] text-ink;
+  }
+}

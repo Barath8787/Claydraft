@@ -1,13 +1,58 @@
-import Product from "../models/productModel.js";
-import HandleErorr from "../helper/errorhandler.js";
+import Product from "../models/productmodel.js";
+import Cart from "../models/cartModel.js";
+import User from "../models/userModel.js";
+import HandleErorr from "../helper/errorHandler.js";
 import APIHelper from "../helper/ApiHelper.js";
+import {
+  isSafeHttpUrl,
+  pickFields,
+  readTrimmedString,
+  recalculateProductRatings,
+} from "../helper/utils.js";
+
+const ALLOWED_PRODUCT_FIELDS = [
+  "name",
+  "price",
+  "description",
+  "images",
+  "category",
+  "stock",
+];
+const MAX_RESULTS_PER_PAGE = 50;
+
+// Whitelist product fields and ensure every image URL uses http:// or https://
+const sanitizeProductPayload = (body) => {
+  const payload = pickFields(body, ALLOWED_PRODUCT_FIELDS);
+  if (payload.images !== undefined) {
+    if (!Array.isArray(payload.images)) {
+      throw new HandleErorr("Images must be an array", 400);
+    }
+    for (const img of payload.images) {
+      if (!img || !isSafeHttpUrl(img.url)) {
+        throw new HandleErorr(
+          "Each image URL must be a valid http or https link",
+          400,
+        );
+      }
+    }
+  }
+  return payload;
+};
+
+// Remove a deleted review from a product document and persist recalculated ratings
+const removeReviewFromProduct = async (product, reviewId) => {
+  product.reviews = product.reviews.filter(
+    (review) => review._id.toString() !== reviewId,
+  );
+  recalculateProductRatings(product);
+  await product.save({ validateBeforeSave: false });
+};
 
 // add product-------------------------
-export const addProduct = async (req, res) => {
-  // console.log("Request body:", req.body);
-  const userId = req.user._id; // Assuming the user ID is stored in req.user
-  req.body.user = userId; // Assign the user ID to the product's user field
-  const product = await Product.create(req.body);
+export const addProduct = async (req, res, next) => {
+  const payload = sanitizeProductPayload(req.body);
+  payload.user = req.user._id;
+  const product = await Product.create(payload);
   res.status(201).json({
     success: true,
     product,
@@ -15,22 +60,25 @@ export const addProduct = async (req, res) => {
 };
 
 // get all products-------------------------
-// http://localhost:8000/api/v1/products?keyword=apple
 export const GetAllproducts = async (req, res, next) => {
-  // const products = await Product.find();
-  console.log("Request query:", req.query.keyword);
-  const apiHelper = new APIHelper(Product.find(), req.query).search().filter();
-  const resultPerPage = 5;
-  const productsCount = await Product.countDocuments();
+  const apiHelper = new APIHelper(Product.find(), req.query)
+    .search()
+    .filter()
+    .sort();
+  const productsCount = await apiHelper.query.clone().countDocuments();
+
+  // Clamp page size and current page to safe bounds
+  const resultPerPage = Math.min(
+    MAX_RESULTS_PER_PAGE,
+    Math.max(1, parseInt(req.query.limit, 10) || 5),
+  );
   const totalpages = Math.ceil(productsCount / resultPerPage);
-  const currentPage = parseInt(req.query.page) || 1;
+  const currentPage = Math.max(1, parseInt(req.query.page, 10) || 1);
   if (currentPage > totalpages && totalpages > 0) {
     return next(new HandleErorr("Page not found", 404));
   }
   apiHelper.pegination(resultPerPage);
 
-  const queryfiltered = apiHelper.query.clone();
-  console.log("API Helper query:", apiHelper);
   const products = await apiHelper.query;
   res.status(200).json({
     success: true,
@@ -43,13 +91,9 @@ export const GetAllproducts = async (req, res, next) => {
 };
 
 // get single product-------------------------
-export const GetSingleProduct = async (req, res) => {
+export const GetSingleProduct = async (req, res, next) => {
   const product = await Product.findById(req.params.id);
   if (!product) {
-    // return res.status(404).json({
-    //   success: false,
-    //   message: "Product not found",
-    // });
     return next(new HandleErorr("Product not found", 404));
   }
   res.status(200).json({
@@ -58,18 +102,15 @@ export const GetSingleProduct = async (req, res) => {
   });
 };
 
-//update product-------------------------
-export const updateProduct = async (req, res) => {
-  const id = req.params.id;
-  const updatedProduct = await Product.findByIdAndUpdate(id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+// update product-------------------------
+export const updateProduct = async (req, res, next) => {
+  const payload = sanitizeProductPayload(req.body);
+  const updatedProduct = await Product.findByIdAndUpdate(
+    req.params.id,
+    payload,
+    { new: true, runValidators: true },
+  );
   if (!updatedProduct) {
-    // return res.status(404).json({
-    //   success: false,
-    //   message: "Product not found",
-    // });
     return next(new HandleErorr("Product not found", 404));
   }
   res.status(200).json({
@@ -77,66 +118,68 @@ export const updateProduct = async (req, res) => {
     product: updatedProduct,
   });
 };
-//Delete product-------------------------
-export const deleteProduct = async (req, res) => {
-  const id = req.params.id;
-  const deletedProduct = await Product.findByIdAndDelete(id);
+
+// Delete product and clean up orphan references from carts and wishlists-------------------------
+export const deleteProduct = async (req, res, next) => {
+  const deletedProduct = await Product.findByIdAndDelete(req.params.id);
   if (!deletedProduct) {
-    // return res.status(404).json({
-    //   success: false,
-    //   message: "Product not found",
-    // });
     return next(new HandleErorr("Product not found", 404));
   }
+
+  await Promise.all([
+    Cart.updateMany(
+      { "items.product": deletedProduct._id },
+      { $pull: { items: { product: deletedProduct._id } } },
+    ),
+    User.updateMany(
+      { wishlist: deletedProduct._id },
+      { $pull: { wishlist: deletedProduct._id } },
+    ),
+  ]);
+
   res.status(200).json({
     success: true,
     message: "Product deleted successfully",
   });
 };
-// product review-------------------------
-export const createProductReview = async (req, res) => {
-  const { rating, comment, productId } = req.body;
-  const review = {
-    user: req.user._id,
-    name: req.user.name,
-    rating: Number(rating).toFixed(2),
-    comment,
-  };
+
+// Create or update a user's product review and recalculate ratings-------------------------
+export const createProductReview = async (req, res, next) => {
+  const { rating, productId } = req.body;
+  const comment = readTrimmedString(req.body.comment);
+  if (!productId) {
+    return next(new HandleErorr("Product ID is required", 400));
+  }
+  if (!comment) {
+    return next(new HandleErorr("Review comment cannot be empty", 400));
+  }
+  const numericRating = Number(rating);
+  if (!Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
+    return next(new HandleErorr("Rating must be a number between 1 and 5", 400));
+  }
+
   const product = await Product.findById(productId);
   if (!product) {
     return next(new HandleErorr("Product not found", 404));
   }
 
-  const reviewexists = product.reviews.find(
+  const existingReview = product.reviews.find(
     (rev) => rev.user.toString() === req.user._id.toString(),
   );
-  if (reviewexists) {
-    product.reviews.forEach((rev) => {
-      if (rev.user.toString() === req.user._id.toString()) {
-        rev.rating = Number(rating).toFixed(2);
-        rev.comment = comment;
-      }
-    });
+  if (existingReview) {
+    existingReview.name = req.user.name;
+    existingReview.rating = numericRating;
+    existingReview.comment = comment;
   } else {
-    product.reviews.push(review);
+    product.reviews.push({
+      user: req.user._id,
+      name: req.user.name,
+      rating: numericRating,
+      comment,
+    });
   }
-  product.numOfReviews = product.reviews.length;
-  product.ratings =
-    product.reviews.reduce((acc, review) => acc + review.rating, 0) /
-    product.reviews.length;
-  await product.save({ validateBeforeSave: false });
-  res.status(200).json({
-    success: true,
-    message: "Review added successfully",
-  });
-  product.numberOfReviews = product.reviews.length;
-  //update the product's average rating
-  let sum = 0;
-  product.reviews.forEach((rev) => {
-    sum += rev.rating;
-  });
-  product.ratings =
-    product.reviews.length > 0 ? sum / product.reviews.length : 0;
+
+  recalculateProductRatings(product);
   await product.save({ validateBeforeSave: false });
   res.status(200).json({
     success: true,
@@ -144,8 +187,7 @@ export const createProductReview = async (req, res) => {
   });
 };
 
-// view product reviews--------------------
-
+// Legacy admin endpoint to view product reviews (query param ?id=...)--------------------
 export const viewProductReviews = async (req, res, next) => {
   const product = await Product.findById(req.query.id);
   if (!product) {
@@ -157,43 +199,70 @@ export const viewProductReviews = async (req, res, next) => {
   });
 };
 
-// admine view products--------------------
+// Admin view all products--------------------
 export const adminViewProducts = async (req, res) => {
-  const products = await Product.find();
+  const products = await Product.find().sort("-createdAt");
   res.status(200).json({
     success: true,
     products,
   });
 };
 
-// delete product review--------------------
+// Legacy admin endpoint to delete a product review (query params ?productId=...&id=...)--------------------
 export const deleteReview = async (req, res, next) => {
   const product = await Product.findById(req.query.productId);
   if (!product) {
-    return next(new HandleErorr("product not found", 400));
+    return next(new HandleErorr("Product not found", 404));
   }
-  const reviews = product.reviews.filter(
-    (review) => review._id.toString() !== req.query.id,
-  );
-  let sum = 0;
-  reviews.forEach((review) => {
-    sum += review.rating;
-  });
-  const ratings = reviews.length > 0 ? sum / product.reviews.length : 0;
-  const numOfReviews = reviews.length;
-
-  await Product.findByIdAndUpdate(
-    req.query.productId,
-    {
-      reviews,
-      ratings,
-      numOfReviews,
-    },
-    { new: true, runValidators: true },
-  );
+  await removeReviewFromProduct(product, String(req.query.id));
   res.status(200).json({
     success: true,
-    message: "Review deleted succesfully",
+    message: "Review deleted successfully",
+  });
+};
+
+// Public endpoint to get all reviews for a single product--------------------
+export const getProductReviews = async (req, res, next) => {
+  const product = await Product.findById(req.params.id).select(
+    "reviews ratings numOfReviews",
+  );
+  if (!product) {
+    return next(new HandleErorr("Product not found", 404));
+  }
+  res.status(200).json({
+    success: true,
+    reviews: product.reviews,
+    ratings: product.ratings,
+    numOfReviews: product.numOfReviews,
+  });
+};
+
+// Allow a review owner (or admin) to delete a specific review and recalculate ratings--------------------
+export const deleteOwnReview = async (req, res, next) => {
+  const { productId, reviewId } = req.params;
+  const product = await Product.findById(productId);
+  if (!product) {
+    return next(new HandleErorr("Product not found", 404));
+  }
+
+  const targetReview = product.reviews.find(
+    (review) => review._id.toString() === reviewId,
+  );
+  if (!targetReview) {
+    return next(new HandleErorr("Review not found", 404));
+  }
+
+  const isOwner = targetReview.user.toString() === req.user._id.toString();
+  if (!isOwner && req.user.role !== "admin") {
+    return next(
+      new HandleErorr("You are not authorized to delete this review", 403),
+    );
+  }
+
+  await removeReviewFromProduct(product, reviewId);
+  res.status(200).json({
+    success: true,
+    message: "Review deleted successfully",
   });
 };
 

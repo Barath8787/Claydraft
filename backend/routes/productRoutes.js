@@ -11,6 +11,8 @@ import {
   viewProductReviews,
   adminViewProducts,
   deleteReview,
+  getProductReviews,
+  deleteOwnReview,
 } from "../controller/productContrller.js";
 import { roleBasedAccess, verifyToken } from "../helper/userAuth.js";
 
@@ -22,12 +24,18 @@ router.get("/product/:id", GetSingleProduct);
 
 //user review routes
 router.route("/product/review").post(verifyToken, createProductReview);
+// Public route to view reviews for a specific product
+router.route("/product/:id/reviews").get(getProductReviews);
+// Authenticated route for review owner (or admin) to delete a review
+router
+  .route("/product/:productId/review/:reviewId")
+  .delete(verifyToken, deleteOwnReview);
 // admin product routes
 router
   .route("/admin/product/create")
   .post(verifyToken, roleBasedAccess("admin"), addProduct);
 router
-  .route("/admin/product/product/:id")
+  .route("/admin/product/:id")
   .put(verifyToken, roleBasedAccess("admin"), updateProduct)
   .delete(verifyToken, roleBasedAccess("admin"), deleteProduct);
 //admin view all products
