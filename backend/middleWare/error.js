@@ -38,6 +38,17 @@ export default (err, req, res, next) => {
     err = new ErrorHandler(`this ${label} already exists`, 400);
   }
 
+  // File upload validation errors from Multer
+  if (err.name === "MulterError") {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Each image must be 5 MB or smaller"
+        : err.code === "LIMIT_FILE_COUNT"
+          ? "You can upload up to 5 images at once"
+          : err.message;
+    err = new ErrorHandler(message, 400);
+  }
+
   // Invalid or expired JWT errors
   if (err.name === "JsonWebTokenError") {
     err = new ErrorHandler("Invalid token, please login again", 401);

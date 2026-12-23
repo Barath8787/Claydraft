@@ -9,6 +9,7 @@ import wishlistRouter from "./routes/wishlistRoute.js";
 import categoryRouter from "./routes/categoryRoute.js";
 import couponRouter from "./routes/couponRoute.js";
 import adminRouter from "./routes/adminRoute.js";
+import uploadRouter from "./routes/uploadRoute.js";
 
 import errorMiddleware from "./middleWare/error.js";
 import ErrorHandler from "./helper/errorHandler.js";
@@ -123,6 +124,7 @@ app.use("/api/v1", wishlistRouter);
 app.use("/api/v1", categoryRouter);
 app.use("/api/v1", couponRouter);
 app.use("/api/v1", adminRouter);
+app.use("/api/v1", uploadRouter);
 
 // Return JSON 404 for unknown routes instead of default HTML
 app.use((req, res, next) => {

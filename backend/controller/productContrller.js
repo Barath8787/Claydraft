@@ -3,6 +3,7 @@ import Cart from "../models/cartModel.js";
 import User from "../models/userModel.js";
 import HandleErorr from "../helper/errorHandler.js";
 import APIHelper from "../helper/ApiHelper.js";
+import { deleteCloudinaryImage } from "../helper/cloudinary.js";
 import {
   isSafeHttpUrl,
   pickFields,
@@ -134,6 +135,9 @@ export const deleteProduct = async (req, res, next) => {
     User.updateMany(
       { wishlist: deletedProduct._id },
       { $pull: { wishlist: deletedProduct._id } },
+    ),
+    ...deletedProduct.images.map((img) =>
+      deleteCloudinaryImage(img.public_id),
     ),
   ]);
 

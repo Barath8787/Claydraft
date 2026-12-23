@@ -8,7 +8,9 @@ import {
   ShoppingCart,
   Tag,
   Trash2,
+  Upload,
   Users,
+  X,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import Layout from "../Components/Layout";
@@ -30,8 +32,8 @@ const EMPTY_PRODUCT = {
   category: "",
   stock: 10,
   description: "",
-  imageUrl: "",
 };
+const MAX_PRODUCT_IMAGES = 5;
 
 const EMPTY_COUPON = {
   code: "",
@@ -55,6 +57,8 @@ export default function Admin() {
   const [users, setUsers] = useState([]);
 
   const [productForm, setProductForm] = useState(EMPTY_PRODUCT);
+  const [uploadedImages, setUploadedImages] = useState([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
   const [categoryForm, setCategoryForm] = useState({ name: "", description: "" });
   const [couponForm, setCouponForm] = useState(EMPTY_COUPON);
   const [sendEmailMap, setSendEmailMap] = useState({});
@@ -114,6 +118,52 @@ export default function Admin() {
     };
   }, [user, tab]);
 
+  // Upload selected image files to Cloudinary and store returned { public_id, url }
+  const handleImageUpload = async (e) => {
+    const selected = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (selected.length === 0) return;
+
+    const remainingSlots = MAX_PRODUCT_IMAGES - uploadedImages.length;
+    if (remainingSlots <= 0) {
+      toast.error(`Maximum ${MAX_PRODUCT_IMAGES} images per product`);
+      return;
+    }
+
+    const filesToUpload = selected.slice(0, remainingSlots);
+    const formData = new FormData();
+    filesToUpload.forEach((file) => formData.append("images", file));
+
+    setUploadingImages(true);
+    try {
+      const data = await apiFetch("/admin/upload", {
+        method: "POST",
+        body: formData,
+      });
+      setUploadedImages((prev) => [...prev, ...(data.images || [])]);
+      toast.success(`${data.images?.length || 0} image(s) uploaded`);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setUploadingImages(false);
+    }
+  };
+
+  // Remove a staged uploaded image from preview and Cloudinary
+  const handleRemoveUploadedImage = async (publicId) => {
+    setUploadedImages((prev) =>
+      prev.filter((img) => img.public_id !== publicId),
+    );
+    try {
+      await apiFetch("/admin/upload", {
+        method: "DELETE",
+        body: { publicId },
+      });
+    } catch {
+      // Preview is already removed; ignore cleanup error
+    }
+  };
+
   // Create a new product in the catalog
   const handleCreateProduct = async (e) => {
     e.preventDefault();
@@ -124,12 +174,11 @@ export default function Admin() {
         category: productForm.category.trim(),
         stock: Number(productForm.stock),
         description: productForm.description.trim(),
-        images: productForm.imageUrl.trim()
-          ? [{ public_id: `prod-${Date.now()}`, url: productForm.imageUrl.trim() }]
-          : [],
+        images: uploadedImages,
       };
       await apiFetch("/admin/product/create", { method: "POST", body: payload });
       setProductForm(EMPTY_PRODUCT);
+      setUploadedImages([]);
       toast.success("Product created");
       await loadTabData("products");
     } catch (err) {
@@ -412,14 +461,50 @@ export default function Admin() {
                 onChange={(e) => setProductForm({ ...productForm, stock: e.target.value })}
                 className="field-input"
               />
-              <input
-                placeholder="Image URL (https://...)"
-                value={productForm.imageUrl}
-                onChange={(e) =>
-                  setProductForm({ ...productForm, imageUrl: e.target.value })
-                }
-                className="field-input sm:col-span-1 lg:col-span-2"
-              />
+              <div className="sm:col-span-2 lg:col-span-2 flex flex-col gap-2">
+                <label className="btn-outline w-full sm:w-fit cursor-pointer">
+                  <Upload size={14} strokeWidth={1.5} />
+                  {uploadingImages
+                    ? "Uploading..."
+                    : `Upload Images (${uploadedImages.length}/${MAX_PRODUCT_IMAGES})`}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    disabled={
+                      uploadingImages ||
+                      uploadedImages.length >= MAX_PRODUCT_IMAGES
+                    }
+                    onChange={handleImageUpload}
+                    className="hidden"
+                  />
+                </label>
+
+                {uploadedImages.length > 0 && (
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    {uploadedImages.map((img) => (
+                      <div
+                        key={img.public_id}
+                        className="relative w-16 h-16 bg-linen border border-line overflow-hidden"
+                      >
+                        <img
+                          src={img.url}
+                          alt="Uploaded preview"
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveUploadedImage(img.public_id)}
+                          aria-label="Remove image"
+                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-ink/80 text-cream flex items-center justify-center hover:bg-danger"
+                        >
+                          <X size={10} strokeWidth={2} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               <textarea
                 required
                 rows={2}
@@ -430,8 +515,12 @@ export default function Admin() {
                 }
                 className="field-input sm:col-span-2 lg:col-span-3 resize-none"
               />
-              <button type="submit" className="btn-olive sm:col-span-2 lg:col-span-1">
-                Create Product
+              <button
+                type="submit"
+                disabled={uploadingImages}
+                className="btn-olive sm:col-span-2 lg:col-span-1"
+              >
+                {uploadingImages ? "Wait for Upload..." : "Create Product"}
               </button>
             </form>
 
